@@ -42,6 +42,31 @@ public struct QuickShelfItemSnapshot: Equatable, Sendable {
 }
 
 public enum QuickShelfItemSnapshotBuilder {
+    /// Use the store's insertion order to break same-second creation timestamps.
+    /// Recopying, editing and retrieving an existing item never changes its first-add order.
+    public static func orderedHistory(
+        _ items: [ShelfItem],
+        scope: CommandSearchScope,
+        appContext: AppContextKind,
+        now: UInt64,
+        order: ShelfHistorySortOrder
+    ) -> [ShelfItem] {
+        let scoped = items.filter { scope.includes($0) }
+        if order == .smart {
+            return SmartShelfRanking.ordered(scoped, query: scope.query,
+                kindFilter: scope.kindFilter, appContext: appContext, now: now)
+        }
+        let matching = scoped.filter {
+            ShelfLogic.matches($0, query: scope.query, kindFilter: scope.kindFilter)
+        }
+        // Only timestamps and insertion offsets are compared; no semantic or content scoring.
+        return matching.enumerated().sorted { lhs, rhs in
+            let a = (lhs.element.createdAt, lhs.offset)
+            let b = (rhs.element.createdAt, rhs.offset)
+            return order == .newestFirst ? a > b : a < b
+        }.map { $0.element }
+    }
+
     public static func build(
         items: [ShelfItem],
         workingSetItemIDs: [UUID],
@@ -49,7 +74,8 @@ public enum QuickShelfItemSnapshotBuilder {
         kindFilter: ShelfKindFilter,
         appContext: AppContextKind,
         now: UInt64 = ShelfClock.now(),
-        searchScope: CommandSearchScope? = nil
+        searchScope: CommandSearchScope? = nil,
+        historySortOrder: ShelfHistorySortOrder = .smart
     ) -> QuickShelfItemSnapshot {
         let scope = searchScope ?? CommandSearchScope(query: query, kindFilter: kindFilter)
         let items = items.filter { scope.includes($0) }
@@ -72,12 +98,12 @@ public enum QuickShelfItemSnapshotBuilder {
             appContext: appContext,
             now: now
         )
-        let recent = SmartShelfRanking.ordered(
+        let recent = orderedHistory(
             remaining.filter { !$0.pinned },
-            query: scope.query,
-            kindFilter: scope.kindFilter,
+            scope: scope,
             appContext: appContext,
-            now: now
+            now: now,
+            order: historySortOrder
         )
 
         return QuickShelfItemSnapshot(
