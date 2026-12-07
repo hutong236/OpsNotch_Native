@@ -24,9 +24,14 @@ struct ShelfSectionView: View {
 
     var body: some View {
         HStack(spacing: OpsSpacing.small) {
-            Text(title).font(OpsTypography.metadata).foregroundStyle(.secondary)
+            Text(title).font(OpsTypography.secondaryStrong).foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
-            Text("\(count)").font(OpsTypography.micro).foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(OpsTypography.metadata.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, OpsSpacing.xSmall)
+                .padding(.vertical, OpsSpacing.micro)
+                .background(OpsSurface.hover, in: Capsule())
             Spacer()
             if let action, let onAction {
                 Button(action, action: onAction).buttonStyle(.borderless).font(OpsTypography.metadata)

@@ -130,11 +130,30 @@ struct ShelfRootView: View {
                     }
                 }
             } label: {
-                Image(systemName: "arrow.up.arrow.down")
-                    .frame(width: OpsControlMetrics.minimumHitTarget, height: OpsControlMetrics.minimumHitTarget)
+                HStack(spacing: OpsSpacing.xSmall) {
+                    Image(systemName: historySortSymbol(model.settings.historySortOrder))
+                        .font(OpsTypography.bodyStrong)
+                    Text(historySortShortTitle(model.settings.historySortOrder))
+                        .font(OpsTypography.bodyStrong)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(OpsTypography.metadata)
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(model.settings.historySortOrder == .smart ? Color.primary : Color.accentColor)
+                .padding(.horizontal, OpsSpacing.small)
+                .frame(minHeight: OpsControlMetrics.searchHeight)
+                .background(
+                    model.settings.historySortOrder == .smart
+                        ? OpsSurface.hoverStrong : OpsSurface.selectionSubtle(increasedContrast: increasedContrast),
+                    in: RoundedRectangle(cornerRadius: OpsRadius.control)
+                )
+                .overlay(RoundedRectangle(cornerRadius: OpsRadius.control)
+                    .strokeBorder(OpsSurface.panelStroke(increasedContrast: increasedContrast), lineWidth: 1))
             }
             .menuStyle(.borderlessButton)
-            .fixedSize()
+            .menuIndicator(.hidden)
+            .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(Text(L10n.text("historySort", model.language)))
             .accessibilityValue(Text(historySortTitle(model.settings.historySortOrder)))
             .help(L10n.text("historySort", model.language) + ": " + historySortTitle(model.settings.historySortOrder))
@@ -148,6 +167,22 @@ struct ShelfRootView: View {
         case .smart: return L10n.text("historySortSmart", model.language)
         case .newestFirst: return L10n.text("historySortNewest", model.language)
         case .oldestFirst: return L10n.text("historySortOldest", model.language)
+        }
+    }
+
+    private func historySortShortTitle(_ order: ShelfHistorySortOrder) -> String {
+        switch order {
+        case .smart: return L10n.text("historySortShortSmart", model.language)
+        case .newestFirst: return L10n.text("historySortShortNewest", model.language)
+        case .oldestFirst: return L10n.text("historySortShortOldest", model.language)
+        }
+    }
+
+    private func historySortSymbol(_ order: ShelfHistorySortOrder) -> String {
+        switch order {
+        case .smart: return "sparkles"
+        case .newestFirst: return "arrow.down"
+        case .oldestFirst: return "arrow.up"
         }
     }
 

@@ -8,14 +8,17 @@ import OpsNotchCore
 enum ShelfPresentationAdapter {
     typealias Item = ShelfPresentationItem
 
-    static func adapt(_ entries: [QuickShelfEntry], language: AppLanguage, workingSetItemIDs: Set<UUID> = []) -> [Item] {
-        let items = entries.map { adapt($0, language: language, workingSetItemIDs: workingSetItemIDs) }
+    static func adapt(_ entries: [QuickShelfEntry], language: AppLanguage, workingSetItemIDs: Set<UUID> = [],
+                      usesCreationTime: Bool = false, now: UInt64 = ShelfClock.now()) -> [Item] {
+        let items = entries.map { adapt($0, language: language, workingSetItemIDs: workingSetItemIDs,
+                                       usesCreationTime: usesCreationTime, now: now) }
         assert(Set(items.map(\.id)).count == items.count, "Presentation snapshot IDs must be unique")
         return items
     }
 
     static func adapt(_ entry: QuickShelfEntry, language: AppLanguage,
-                      semanticKind: SemanticKind? = nil, workingSetItemIDs: Set<UUID> = []) -> Item {
+                      semanticKind: SemanticKind? = nil, workingSetItemIDs: Set<UUID> = [],
+                      usesCreationTime: Bool = false, now: UInt64 = ShelfClock.now()) -> Item {
         assert(!entry.id.isEmpty, "Presentation identity must not be empty")
         switch entry {
         case .desktop(_, let title, let subtitle, let command):
@@ -37,7 +40,8 @@ enum ShelfPresentationAdapter {
             return pathItem(entry, title: title, path: path, isDirectory: isDirectory,
                             primary: .init(intent: .openLocal(path: path, isDirectory: isDirectory), title: L10n.text(isDirectory ? "openFolder" : "copy", language), symbolName: isDirectory ? "folder" : "doc.on.doc"), language: language)
         case .shelf(let item):
-            return adaptShelf(entry, item: item, kind: semanticKind ?? ShelfSemantic.kind(for: item), language: language, inWorkingSet: workingSetItemIDs.contains(item.id))
+            return adaptShelf(entry, item: item, kind: semanticKind ?? ShelfSemantic.kind(for: item), language: language, inWorkingSet: workingSetItemIDs.contains(item.id),
+                              usesCreationTime: usesCreationTime, now: now)
         }
     }
 
@@ -60,7 +64,8 @@ enum ShelfPresentationAdapter {
                     preview: preview, quickLookPath: isDirectory ? nil : path, inspector: .path(path))
     }
 
-    private static func adaptShelf(_ entry: QuickShelfEntry, item: ShelfItem, kind: SemanticKind, language: AppLanguage, inWorkingSet: Bool) -> Item {
+    private static func adaptShelf(_ entry: QuickShelfEntry, item: ShelfItem, kind: SemanticKind, language: AppLanguage, inWorkingSet: Bool,
+                                   usesCreationTime: Bool, now: UInt64) -> Item {
         let icon: Item.Icon
         let thumbnail: Item.Thumbnail?
         let preview: Item.Preview
@@ -110,7 +115,9 @@ enum ShelfPresentationAdapter {
         var metadata: [String] = []
         let source = item.sourceAppName?.trimmingCharacters(in: .whitespacesAndNewlines)
         metadata.append(source.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text(item.clipboardImage ? "shelfKindImage" : "shelfKind_\(item.kind.rawValue)", language))
-        metadata.append(ShelfRelativeTime.text(updatedAt: item.updatedAt, now: ShelfClock.now(), language: language))
+        let time = ShelfRelativeTime.text(updatedAt: usesCreationTime ? item.createdAt : item.updatedAt,
+                                          now: now, language: language)
+        metadata.append(usesCreationTime ? String(format: L10n.text("historyAddedTime", language), time) : time)
         if let ext = item.fileExtension, !ext.isEmpty { metadata.append(ext.uppercased()) }
         if item.pinned { metadata.append(L10n.text("pinned", language)) }
         let primaryIntent: Item.ActionIntent = item.kind == .file ? .copyShelfItem(item.id) : .useShelfItem(item.id)
