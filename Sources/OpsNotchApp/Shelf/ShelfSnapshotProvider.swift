@@ -44,7 +44,8 @@ final class ShelfSnapshotProvider {
             kindFilter: scope.kindFilter,
             appContext: appContext,
             now: now,
-            searchScope: scope
+            searchScope: scope,
+            historySortOrder: settings.historySortOrder
         )
         let desktopEntries = buildVisibleDesktopEntries(settings: settings, intent: scope.intent)
         let finderEntries: [QuickShelfEntry]
@@ -61,7 +62,8 @@ final class ShelfSnapshotProvider {
         }
         let localEntries: [QuickShelfEntry] = []
         let sections = buildSections(items: items, itemSnapshot: itemSnapshot, finderEntries: finderEntries,
-            desktopEntries: desktopEntries, scope: scope, appContext: appContext, now: now)
+            desktopEntries: desktopEntries, scope: scope, appContext: appContext, now: now,
+            historySortOrder: settings.historySortOrder)
         // Rendering, keyboard traversal and presentation consume the same section order.
         let visibleEntries = sections.flatMap(\.entries)
         let entryByID = Dictionary(uniqueKeysWithValues: visibleEntries.map { ($0.id, $0) })
@@ -84,7 +86,8 @@ final class ShelfSnapshotProvider {
 
     private func buildSections(items: [ShelfItem], itemSnapshot: QuickShelfItemSnapshot, finderEntries: [QuickShelfEntry],
                                desktopEntries: [QuickShelfEntry], scope: CommandSearchScope,
-                               appContext: AppContextKind, now: UInt64) -> [ShelfSectionSnapshot] {
+                               appContext: AppContextKind, now: UInt64,
+                               historySortOrder: ShelfHistorySortOrder) -> [ShelfSectionSnapshot] {
         let visibleIDs = Set(itemSnapshot.visibleItems.map(\.id))
         // Preserve store insertion order for SmartShelfRanking's same-second newest tie.
         let visibleItems = items.filter { visibleIDs.contains($0.id) }
@@ -99,11 +102,11 @@ final class ShelfSnapshotProvider {
         default:
             let hasQuery = !scope.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if hasQuery || scope.intent != nil || scope.kindFilter != .all {
-                // Rank across partitions so membership never puts a weaker query match ahead
-                // of a stronger match. SmartShelfRanking retains its newest-item reservation.
-                entriesByKind[.results] = SmartShelfRanking.ordered(visibleItems,
-                    query: scope.query, kindFilter: scope.kindFilter, appContext: appContext, now: now).map(QuickShelfEntry.shelf)
-                    + finderEntries
+                // Ordinary results share the selected history order across partitions.
+                // Finder shortcuts keep their independent ordering and follow Shelf items.
+                entriesByKind[.results] = QuickShelfItemSnapshotBuilder.orderedHistory(visibleItems,
+                    scope: scope, appContext: appContext, now: now, order: historySortOrder)
+                    .map(QuickShelfEntry.shelf) + finderEntries
             } else {
                 entriesByKind[.context] = finderEntries
                 entriesByKind[.now] = itemSnapshot.working.map(QuickShelfEntry.shelf)

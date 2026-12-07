@@ -132,6 +132,13 @@ public struct FinderQuickPath: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Presentation order for recent Shelf records and ordinary search results.
+public enum ShelfHistorySortOrder: String, Codable, CaseIterable, Sendable {
+    case smart
+    case newestFirst
+    case oldestFirst
+}
+
 public struct ShelfSettings: Codable, Equatable, Sendable {
     // Explicitly retired in version 25; other future keys remain preservable.
     static let retiredJSONKeys: Set<String> = [
@@ -160,6 +167,7 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
     public var workingSetItemIDs: [UUID]
     /// 常驻展开（图钉）模式：开启后 Shelf 不因鼠标移出/失焦等自动路径收起。
     public var shelfKeepOpen: Bool
+    public var historySortOrder: ShelfHistorySortOrder
 
 
     public init(
@@ -174,7 +182,8 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
         finderDefaultPath: String = "~",
         finderQuickPaths: [FinderQuickPath] = [],
         workingSetItemIDs: [UUID] = [],
-        shelfKeepOpen: Bool = false
+        shelfKeepOpen: Bool = false,
+        historySortOrder: ShelfHistorySortOrder = .smart
     ) {
         self.tempTTLHours = tempTTLHours
         self.addMode = addMode
@@ -188,6 +197,7 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
         self.finderQuickPaths = Array(finderQuickPaths.prefix(9))
         self.workingSetItemIDs = Self.uniqueIDs(workingSetItemIDs, limit: 64)
         self.shelfKeepOpen = shelfKeepOpen
+        self.historySortOrder = historySortOrder
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -203,6 +213,7 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
         case finderQuickPaths = "finder_quick_paths"
         case workingSetItemIDs = "working_set_item_ids"
         case shelfKeepOpen = "shelf_keep_open"
+        case historySortOrder = "history_sort_order"
     }
 
     public init(from decoder: Decoder) throws {
@@ -223,6 +234,7 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
             limit: 64
         )
         shelfKeepOpen = try container.decodeIfPresent(Bool.self, forKey: .shelfKeepOpen) ?? false
+        historySortOrder = (try? container.decode(ShelfHistorySortOrder.self, forKey: .historySortOrder)) ?? .smart
     }
 
     private static func uniqueIDs(_ ids: [UUID], limit: Int) -> [UUID] {
@@ -251,6 +263,7 @@ public struct ShelfSettings: Codable, Equatable, Sendable {
         try container.encode(finderQuickPaths, forKey: .finderQuickPaths)
         try container.encode(workingSetItemIDs, forKey: .workingSetItemIDs)
         try container.encode(shelfKeepOpen, forKey: .shelfKeepOpen)
+        try container.encode(historySortOrder, forKey: .historySortOrder)
     }
 }
 

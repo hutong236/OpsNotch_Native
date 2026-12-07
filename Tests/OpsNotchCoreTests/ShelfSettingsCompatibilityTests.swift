@@ -2,6 +2,17 @@ import XCTest
 @testable import OpsNotchCore
 
 final class ShelfSettingsCompatibilityTests: XCTestCase {
+    func testHistoryOrderDefaultsAndRoundTrips() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(ShelfSettings.self, from: Data("{}".utf8)).historySortOrder, .smart)
+        XCTAssertEqual(try decoder.decode(ShelfSettings.self, from: Data(#"{"history_sort_order":"future"}"#.utf8)).historySortOrder, .smart)
+        for order in ShelfHistorySortOrder.allCases {
+            let settings = ShelfSettings(historySortOrder: order)
+            let roundTrip = try decoder.decode(ShelfSettings.self, from: JSONEncoder().encode(settings))
+            XCTAssertEqual(roundTrip.historySortOrder, order)
+        }
+    }
+
     func testSupportedSettingsSurviveUnrelatedUISettingUpdate() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -20,6 +31,7 @@ final class ShelfSettingsCompatibilityTests: XCTestCase {
         let stored = try service.addText("Keep this working item")
         settings.workingSetItemIDs = stored.items.map(\.id)
         _ = try service.updateSettings(settings)
+        settings.historySortOrder = .oldestFirst
         settings.shelfKeepOpen = true
         _ = try service.updateSettings(settings)
         XCTAssertEqual(try service.load().settings, settings)
@@ -171,7 +183,7 @@ final class ShelfSettingsCompatibilityTests: XCTestCase {
                 "temp_ttl_hours", "add_mode", "display_target", "drag_assist_mode",
                 "language", "hotkey", "finder_reveal_app_name", "finder_reveal_hotkey",
                 "finder_default_path", "finder_quick_paths", "working_set_item_ids",
-                "shelf_keep_open"
+                "shelf_keep_open", "history_sort_order"
             ])
         )
 

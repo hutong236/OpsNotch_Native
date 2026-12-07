@@ -114,9 +114,41 @@ struct ShelfRootView: View {
     }
 
     private var search: some View {
-        ShelfCommandBar(query: $experience.query, language: model.language, focused: $searchFocused)
-            .padding(.horizontal, OpsSpacing.medium)
-            .padding(.bottom, OpsSpacing.small)
+        HStack(spacing: OpsSpacing.small) {
+            ShelfCommandBar(query: $experience.query, language: model.language, focused: $searchFocused)
+            Menu {
+                ForEach(ShelfHistorySortOrder.allCases, id: \.self) { order in
+                    Button {
+                        guard model.settings.historySortOrder != order else { return }
+                        model.updateSettings(notifyServices: false) { $0.historySortOrder = order }
+                    } label: {
+                        if model.settings.historySortOrder == order {
+                            Label(historySortTitle(order), systemImage: "checkmark")
+                        } else {
+                            Text(historySortTitle(order))
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .frame(width: OpsControlMetrics.minimumHitTarget, height: OpsControlMetrics.minimumHitTarget)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel(Text(L10n.text("historySort", model.language)))
+            .accessibilityValue(Text(historySortTitle(model.settings.historySortOrder)))
+            .help(L10n.text("historySort", model.language) + ": " + historySortTitle(model.settings.historySortOrder))
+        }
+        .padding(.horizontal, OpsSpacing.medium)
+        .padding(.bottom, OpsSpacing.small)
+    }
+
+    private func historySortTitle(_ order: ShelfHistorySortOrder) -> String {
+        switch order {
+        case .smart: return L10n.text("historySortSmart", model.language)
+        case .newestFirst: return L10n.text("historySortNewest", model.language)
+        case .oldestFirst: return L10n.text("historySortOldest", model.language)
+        }
     }
 
     private var selectionBar: some View {

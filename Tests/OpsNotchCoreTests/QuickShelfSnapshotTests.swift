@@ -2,6 +2,40 @@ import XCTest
 @testable import OpsNotchCore
 
 final class QuickShelfSnapshotTests: XCTestCase {
+    func testHistoryOrderUsesCreationAndStableInsertionOrderRatherThanUsage() {
+        let a = ShelfItem(kind: .text, title: "A", content: "report", createdAt: 10, updatedAt: 99)
+        let b = ShelfItem(kind: .text, title: "B", content: "report", createdAt: 20, updatedAt: 20)
+        let c = ShelfItem(kind: .text, title: "C", content: "report", createdAt: 20, updatedAt: 20)
+        let pinned = ShelfItem(kind: .text, title: "Pinned", content: "report", pinned: true, createdAt: 30, updatedAt: 30)
+        let working = ShelfItem(kind: .text, title: "Working", content: "report", createdAt: 40, updatedAt: 40)
+        let items = [a, b, c, pinned, working]
+        func snapshot(_ order: ShelfHistorySortOrder) -> QuickShelfItemSnapshot {
+            QuickShelfItemSnapshotBuilder.build(items: items, workingSetItemIDs: [working.id],
+                query: "", kindFilter: .all, appContext: .generic, now: 100, historySortOrder: order)
+        }
+        XCTAssertEqual(snapshot(.oldestFirst).recent.map(\.id), [a.id, b.id, c.id])
+        XCTAssertEqual(snapshot(.newestFirst).recent.map(\.id), [c.id, b.id, a.id])
+        XCTAssertEqual(snapshot(.oldestFirst).working.map(\.id), [working.id])
+        XCTAssertEqual(snapshot(.newestFirst).pinned.map(\.id), [pinned.id])
+        XCTAssertEqual(snapshot(.smart).recent.first?.id, c.id)
+    }
+
+    func testHistoryOrderRespectsSearchTypeAndEmptyResults() {
+        let a = ShelfItem(kind: .text, title: "Report", content: "report", createdAt: 10)
+        let b = ShelfItem(kind: .text, title: "Another report", content: "report", createdAt: 20)
+        let file = ShelfItem(kind: .file, title: "Report file", content: "/tmp/report", createdAt: 30)
+        let other = ShelfItem(kind: .text, title: "Other", content: "other", createdAt: 40)
+        let items = [a, b, file, other]
+        func results(_ query: String, _ order: ShelfHistorySortOrder) -> [UUID] {
+            QuickShelfItemSnapshotBuilder.orderedHistory(items,
+                scope: CommandSearchScope(query: query, kindFilter: .all),
+                appContext: .generic, now: 100, order: order).map(\.id)
+        }
+        XCTAssertEqual(results("type:text report", .oldestFirst), [a.id, b.id])
+        XCTAssertEqual(results("type:text report", .newestFirst), [b.id, a.id])
+        XCTAssertTrue(results("missing", .newestFirst).isEmpty)
+    }
+
     func testCommandQueriesFilterBeforeRankingAndKeepStableIDs() {
         let file = ShelfItem(kind: .file, title: "Report", content: "/tmp/report")
         let folder = ShelfItem(kind: .folder, title: "Report folder", content: "/tmp/reports")
