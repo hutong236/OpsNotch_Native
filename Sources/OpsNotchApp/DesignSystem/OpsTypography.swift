@@ -15,7 +15,9 @@ enum OpsTypography {
     static let monospacedBody = Font.system(size: 11, design: .monospaced)
     // Preserve existing shelf text metrics during the behavior-neutral migration.
     static let shelfSubtitle = Font.system(size: 9.5)
-    static let rowTitle = Font.system(size: 11.5, weight: .semibold)
+    static let rowTitle = Font.system(size: 12.5, weight: .semibold)
+    static let rowSubtitle = Font.system(size: 11)
+    static let rowMetadata = Font.system(size: 10)
     static let micro = Font.system(size: 8)
 }
 #endif

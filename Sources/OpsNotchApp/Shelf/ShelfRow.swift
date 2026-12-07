@@ -28,16 +28,24 @@ struct ShelfRow: View {
                 if visualState.selected {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
                 }
-                icon.frame(width: OpsSpacing.xxLarge, height: OpsSpacing.xxLarge)
+                icon
+                    .frame(width: OpsSpacing.xxLarge, height: OpsSpacing.xxLarge)
+                    .background(OpsSurface.hover, in: RoundedRectangle(cornerRadius: OpsRadius.control))
                 VStack(alignment: .leading, spacing: OpsSpacing.micro) {
                     HStack(spacing: OpsSpacing.xSmall) {
-                        Text(ShelfDisplayText.bounded(item.title)).font(OpsTypography.rowTitle).lineLimit(1)
+                        Text(ShelfDisplayText.bounded(item.title))
+                            .font(OpsTypography.rowTitle)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                         if let badge = item.badge { ShelfBadge(text: badge) }
                     }
-                    Text(ShelfDisplayText.bounded(item.subtitle)).font(OpsTypography.shelfSubtitle).foregroundStyle(.secondary)
+                    Text(ShelfDisplayText.bounded(item.subtitle))
+                        .font(OpsTypography.rowSubtitle)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                     if !item.metadata.isEmpty {
-                        Text(ShelfDisplayText.bounded(item.metadata.joined(separator: " · "))).font(OpsTypography.metadata)
+                        Text(ShelfDisplayText.bounded(item.metadata.joined(separator: " · "))).font(OpsTypography.rowMetadata)
                             .foregroundStyle(.secondary).lineLimit(1)
                     }
                 }

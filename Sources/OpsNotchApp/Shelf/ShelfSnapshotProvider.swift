@@ -68,8 +68,15 @@ final class ShelfSnapshotProvider {
         let visibleEntries = sections.flatMap(\.entries)
         let entryByID = Dictionary(uniqueKeysWithValues: visibleEntries.map { ($0.id, $0) })
 
-        let presentationItems = ShelfPresentationAdapter.adapt(visibleEntries,
-            language: settings.language, workingSetItemIDs: Set(settings.workingSetItemIDs))
+        let workingSetIDs = Set(settings.workingSetItemIDs)
+        let presentationItems = sections.flatMap { section in
+            // Match the timestamp displayed in chronological sections to the actual sort key.
+            let chronological = settings.historySortOrder != .smart
+                && (section.kind == .recent || section.kind == .results)
+            return ShelfPresentationAdapter.adapt(section.entries,
+                language: settings.language, workingSetItemIDs: workingSetIDs,
+                usesCreationTime: chronological, now: now)
+        }
         return ShelfSnapshot(
             sections: sections,
             itemSnapshot: itemSnapshot,
