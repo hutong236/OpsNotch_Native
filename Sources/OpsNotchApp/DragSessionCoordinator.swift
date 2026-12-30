@@ -20,6 +20,8 @@ final class DragSessionCoordinator {
     private let dragPasteboard = NSPasteboard(name: .drag)
 
     private var dragMonitor: Any?
+    private var monitorGeneration: UInt64 = 0
+    private var running = false
     private var mouseUpMonitor: Any?
     private var baselineChangeCount: Int
     private var currentScreen: NSScreen?
@@ -64,19 +66,26 @@ final class DragSessionCoordinator {
     }
 
     func start() {
-        guard dragMonitor == nil else { return }
+        guard !running else { return }
+        running = true
+        monitorGeneration &+= 1
+        let generation = monitorGeneration
         baselineChangeCount = dragPasteboard.changeCount
         stopMouseUpMonitoring()
 
         let dragMask: NSEvent.EventTypeMask = [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: dragMask) { [weak self] _ in
             Task { @MainActor in
-                self?.handleExternalDragEvent()
+                guard let self, self.running, self.monitorGeneration == generation else { return }
+                self.handleExternalDragEvent()
             }
         }
     }
 
     func stop() {
+        guard running else { return }
+        running = false
+        monitorGeneration &+= 1
         if let dragMonitor {
             NSEvent.removeMonitor(dragMonitor)
             self.dragMonitor = nil
@@ -94,6 +103,7 @@ final class DragSessionCoordinator {
     /// SensorPanel 自身完成 drop 时不能只依赖 global mouseUp：
     /// AppKit 可能把结束事件留在本进程，因此显式收束本次外部拖拽状态。
     func sensorDragSessionDidFinish() {
+        guard running else { return }
         cancelSession()
     }
 
@@ -226,10 +236,12 @@ final class DragSessionCoordinator {
             finishPromisedOverlayDrop(accepted: false)
             return
         }
+        let generation = monitorGeneration
         promisedFilesHandler(urls) { [weak self] accepted in
             // Only the finished background copy authorizes staging cleanup.
             acknowledge(accepted)
-            self?.finishPromisedOverlayDrop(accepted: accepted)
+            guard let self, self.running, self.monitorGeneration == generation else { return }
+            self.finishPromisedOverlayDrop(accepted: accepted)
         }
     }
 
@@ -334,11 +346,13 @@ final class DragSessionCoordinator {
     }
 
     private func startMouseUpMonitoring() {
-        guard mouseUpMonitor == nil else { return }
+        guard running, mouseUpMonitor == nil else { return }
+        let generation = monitorGeneration
         let upMask: NSEvent.EventTypeMask = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
         mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: upMask) { [weak self] _ in
             Task { @MainActor in
-                self?.handleExternalMouseUp()
+                guard let self, self.running, self.monitorGeneration == generation, self.mouseUpMonitor != nil else { return }
+                self.handleExternalMouseUp()
             }
         }
     }

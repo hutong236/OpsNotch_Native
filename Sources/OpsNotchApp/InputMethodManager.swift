@@ -26,6 +26,8 @@ final class InputMethodManager: ObservableObject {
 
     private let defaults: UserDefaults
     private var activationObserver: NSObjectProtocol?
+    private var powerPaused = false
+    private var observerGeneration: UInt64 = 0
     private var pendingSwitch: DispatchWorkItem?
     private var lastActiveBundleID: String?
     private var rememberedSources: [String: String] = [:]
@@ -87,8 +89,25 @@ final class InputMethodManager: ObservableObject {
         return inputSources.first(where: { $0.id == id })?.name ?? id
     }
 
+    func pauseForPower() {
+        guard !powerPaused else { return }
+        powerPaused = true
+        stop()
+    }
+
+    func resumeFromPower() {
+        guard powerPaused else { return }
+        powerPaused = false
+        if enabled {
+            start()
+            if let app = NSWorkspace.shared.frontmostApplication { handleActivated(app) }
+        }
+    }
+
     private func start() {
-        guard activationObserver == nil else { return }
+        guard !powerPaused, activationObserver == nil else { return }
+        observerGeneration &+= 1
+        let generation = observerGeneration
         lastActiveBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -96,11 +115,15 @@ final class InputMethodManager: ObservableObject {
             queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            Task { @MainActor [weak self] in self?.handleActivated(app) }
+            Task { @MainActor [weak self] in
+                guard let self, self.observerGeneration == generation else { return }
+                self.handleActivated(app)
+            }
         }
     }
 
     private func stop() {
+        observerGeneration &+= 1
         pendingSwitch?.cancel()
         pendingSwitch = nil
         if let activationObserver {
@@ -110,7 +133,7 @@ final class InputMethodManager: ObservableObject {
     }
 
     private func handleActivated(_ app: NSRunningApplication) {
-        guard enabled, let bundleID = app.bundleIdentifier else { return }
+        guard enabled, !powerPaused, let bundleID = app.bundleIdentifier else { return }
 
         if let previous = lastActiveBundleID,
            previous != bundleID,
@@ -133,8 +156,9 @@ final class InputMethodManager: ObservableObject {
         guard let targetID, targetID != currentInputSourceID() else { return }
 
         pendingSwitch?.cancel()
+        let generation = observerGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.enabled,
+            guard let self, self.enabled, !self.powerPaused, self.observerGeneration == generation,
                   NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
             self.selectInputSource(id: targetID)
         }
