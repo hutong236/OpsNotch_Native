@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import CoreGraphics
 import OpsNotchCore
 
 @MainActor
@@ -49,6 +50,9 @@ final class ClipboardManager {
     private var imageCopyGeneration: UInt64 = 0
     private var handledChangeCount: Int
     private var monitorTask: Task<Void, Never>?
+    private var powerPaused = false
+    private var lastClipboardActivity = ProcessInfo.processInfo.systemUptime
+    var isMonitoring: Bool { monitorTask != nil }
     private var captureProcessingTask: Task<Void, Never>?
     private var pendingCaptures: [BufferedCapture] = []
     /// Includes the currently processing capture (not just the pending array).
@@ -74,11 +78,12 @@ final class ClipboardManager {
     }
 
     func startMonitoring() {
-        guard monitorTask == nil else { return }
+        guard monitorTask == nil, !powerPaused else { return }
         monitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let visible = self?.panelVisibleProvider?() ?? false
-                let schedule = ClipboardPollingPolicy.schedule(panelVisible: visible)
+                let idle = !visible && (self?.isUserIdle ?? false)
+                let schedule = ClipboardPollingPolicy.schedule(panelVisible: visible, userIdle: idle)
                 do {
                     try await Task.sleep(
                         for: .milliseconds(schedule.intervalMilliseconds),
@@ -87,7 +92,7 @@ final class ClipboardManager {
                 } catch {
                     break
                 }
-                guard let self else { break }
+                guard !Task.isCancelled, let self, !self.powerPaused else { break }
                 _ = self.catchIfChanged()
             }
         }
@@ -98,13 +103,42 @@ final class ClipboardManager {
         monitorTask = nil
     }
 
+    /// Pause acquisition and further queue draining. Already accepted writes
+    /// may finish; cancelling them mid-commit risks losing captured content.
+    func pauseForPower() {
+        guard !powerPaused else { return }
+        powerPaused = true
+        stopMonitoring()
+    }
+
+    func resumeFromPower() {
+        guard powerPaused else { return }
+        powerPaused = false
+        lastClipboardActivity = ProcessInfo.processInfo.systemUptime
+        startNextCaptureIfNeeded()
+        // Keep the baseline: capture the newest change once, if any, without
+        // re-adding our own copies or acknowledging a backpressured queue.
+        _ = catchIfChanged()
+        startMonitoring()
+    }
+
+    private var isUserIdle: Bool {
+        let threshold = ClipboardPollingPolicy.idleThresholdSeconds
+        guard ProcessInfo.processInfo.systemUptime - lastClipboardActivity >= threshold else { return false }
+        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        return types.allSatisfy {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= threshold
+        }
+    }
+
     /// MainActor work is intentionally limited to reading the system pasteboard and queueing
     /// an immutable payload. Normalization, hashing, file copy and shelf persistence happen
     /// asynchronously so AppKit event handling cannot be blocked by large clipboard contents.
     @discardableResult
     func catchIfChanged() -> Bool {
         let pasteboard = self.pasteboard
-        guard pasteboard.changeCount != handledChangeCount else { return false }
+        guard !powerPaused, pasteboard.changeCount != handledChangeCount else { return false }
+        lastClipboardActivity = ProcessInfo.processInfo.systemUptime
         // Avoid data(forType:) and NSString materialization while previous
         // snapshots are consuming the memory budget. Do NOT acknowledge this
         // changeCount: the newest clipboard contents will be retried once the
@@ -151,7 +185,7 @@ final class ClipboardManager {
     }
 
     private func startNextCaptureIfNeeded() {
-        guard captureProcessingTask == nil, !pendingCaptures.isEmpty else { return }
+        guard !powerPaused, captureProcessingTask == nil, !pendingCaptures.isEmpty else { return }
         let buffered = pendingCaptures.removeFirst()
         captureProcessingTask = Task { @MainActor [weak self] in
             guard let self else { return }

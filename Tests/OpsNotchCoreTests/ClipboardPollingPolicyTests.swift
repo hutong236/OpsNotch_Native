@@ -9,6 +9,14 @@ final class ClipboardPollingPolicyTests: XCTestCase {
         XCTAssertEqual(schedule.toleranceMilliseconds, 100)
     }
 
+    func testLongIdleBacksOffOnlyWhenShelfHidden() {
+        let schedule = ClipboardPollingPolicy.schedule(panelVisible: false, userIdle: true)
+        XCTAssertEqual(schedule.intervalMilliseconds, 800)
+        XCTAssertEqual(schedule.toleranceMilliseconds, 200)
+        XCTAssertEqual(ClipboardPollingPolicy.schedule(panelVisible: true, userIdle: true),
+                       ClipboardPollingPolicy.schedule(panelVisible: true))
+    }
+
     func testVisibleShelfKeepsFastCaptureCadenceWithSmallTolerance() {
         let schedule = ClipboardPollingPolicy.schedule(panelVisible: true)
 

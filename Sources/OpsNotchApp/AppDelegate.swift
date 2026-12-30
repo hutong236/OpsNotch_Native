@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var unifiedFinder: UnifiedFinderCoordinator!
     private var inputMethodManager: InputMethodManager!
     private var desktopCommands: DesktopCommandIntegration!
+    private var powerLifecycle: PowerLifecycleManager!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -30,7 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         desktopCommands = DesktopCommandIntegration(model: model)
         clipboard = ClipboardManager(model: model)
-        clipboard.startMonitoring()
         shelf = ShelfWindowController(model: model, clipboard: clipboard)
         // Quick Shelf 会临时成为 key window；集中管理原应用焦点的记录与归还。
         focusReturn = FocusReturnCoordinator()
@@ -68,9 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.sensors.setShelfVisible(visible, onDisplayID: displayID)
             self.dragCoordinator.shelfVisibilityDidChange(visible, onDisplayID: displayID)
         }
-        dragCoordinator.start()
 
-        // 剪贴板轮询间隔随面板可见性自适应:可见 100ms,不可见 400ms。
+        // 可见 100ms、交互后台 400ms、长期空闲 800ms。
         clipboard.panelVisibleProvider = { [weak shelf] in shelf?.isPanelVisible ?? false }
 
         unifiedFinder = UnifiedFinderCoordinator(model: model, shelf: shelf)
@@ -112,6 +111,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.finderReveal.syncFromSettings()
         }
 
+        powerLifecycle = PowerLifecycleManager(onPause: { [weak self] in
+            guard let self else { return }
+            self.clipboard.pauseForPower()
+            self.dragCoordinator.stop()
+            self.focusReturn.discardSession()
+            self.shelf.pauseForPower()
+            self.inputMethodManager.pauseForPower()
+        }, onResume: { [weak self] in
+            guard let self else { return }
+            self.sensors.rebuild()
+            self.shelf.resumeFromPower()
+            self.dragCoordinator.start()
+            self.clipboard.resumeFromPower()
+            self.inputMethodManager.resumeFromPower()
+        })
+        powerLifecycle.start()
+        dragCoordinator.start()
+        clipboard.startMonitoring()
+
         // 常驻展开（图钉）模式：启动后按显示策略直接展开。
         if model.settings.shelfKeepOpen, let screen = sensors.preferredLaunchScreen() {
             shelf.showExpanded(on: screen)
@@ -119,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        powerLifecycle?.stop()
         dragCoordinator?.stop()
         clipboard?.stopMonitoring()
     }

@@ -18,6 +18,9 @@ final class ShelfWindowController: NSObject {
     private var hoverExpandWorkItem: DispatchWorkItem?
     private var resignObserver: NSObjectProtocol?
     private var keyMonitor: Any?
+    private var powerPaused = false
+    private var restoreExpandedAfterWake = false
+    private var presentationGeneration: UInt64 = 0
     var presentation: ShelfPresentationState {
         presentationCoordinator.state
     }
@@ -57,7 +60,7 @@ final class ShelfWindowController: NSObject {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
 
-        hostingView = NSHostingView(rootView: AnyView(ShelfRootView(model: model, clipboard: clipboard, presentation: .expanded)))
+        hostingView = NSHostingView(rootView: AnyView(EmptyView()))
         // contentView 用拖放容器包住 SwiftUI 内容:拖到已展开面板/Drop 提示条上松手也入柜,
         // 落点不再只限刘海 Sensor(NSHostingView 自身不处理拖放,事件上溯到容器)。
         dropContainer.onDropPayload = { [weak self] payload in self?.acceptDrop(payload) ?? false }
@@ -87,7 +90,7 @@ final class ShelfWindowController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.panel.isVisible else { return }
+                guard let self, !self.powerPaused, self.panel.isVisible else { return }
                 let menuTracking = NSApp.keyWindow?.level == .popUpMenu
                 // 常驻展开模式下失 key 不收起,保留可见。
                 // 编辑器 sheet 在展示期间会夺走 key,不能因此把面板连同 sheet 收起。
@@ -119,6 +122,7 @@ final class ShelfWindowController: NSObject {
     /// 普通鼠标进入 Sensor 时略微延迟完整展开，让 draggingEntered 有机会优先接管。
     func scheduleExpanded(on screen: NSScreen, delay: TimeInterval = 0.10) {
         cancelScheduledExpand()
+        guard !powerPaused else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.showExpanded(on: screen)
         }
@@ -148,12 +152,16 @@ final class ShelfWindowController: NSObject {
     }
 
     func hide() {
+        guard !powerPaused else { return }
+        presentationGeneration &+= 1
+        let generation = presentationGeneration
         cancelHide()
         cancelScheduledExpand()
         model.focusRequestToken = nil
         onEndKeyboardSession?()
         guard panel.isVisible else {
             presentationCoordinator.hide()
+            hostingView.rootView = rootView(for: .hidden)
             return
         }
 
@@ -164,6 +172,7 @@ final class ShelfWindowController: NSObject {
         // notch states may visually retract, unless Reduce Motion is enabled.
         guard previousState != .expanded, let screen = currentScreen else {
             panel.orderOut(nil)
+            hostingView.rootView = rootView(for: .hidden)
             notifyVisibility(false)
             return
         }
@@ -179,11 +188,58 @@ final class ShelfWindowController: NSObject {
                 panel.animator().setFrame(collapsed, display: true)
             }
             panel.animator().alphaValue = 0
-        } completionHandler: { [weak panel, weak self] in
-            panel?.orderOut(nil)
-            panel?.alphaValue = 1
-            Task { @MainActor in self?.notifyVisibility(false) }
+        } completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.powerPaused,
+                      self.presentationGeneration == generation else { return }
+                self.panel.orderOut(nil)
+                self.panel.alphaValue = 1
+                self.hostingView.rootView = self.rootView(for: .hidden)
+                self.notifyVisibility(false)
+            }
         }
+    }
+
+    /// Never start a new hover/hide animation while asleep. Retain the expanded
+    /// hierarchy (including editor drafts) but order it out; transient drop UI
+    /// belongs to a gesture that ended at the power boundary.
+    func pauseForPower() {
+        guard !powerPaused else { return }
+        powerPaused = true
+        presentationGeneration &+= 1
+        restoreExpandedAfterWake = panel.isVisible && presentation == .expanded
+        cancelHide()
+        cancelScheduledExpand()
+        model.focusRequestToken = nil
+        onEndKeyboardSession?()
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+        if !restoreExpandedAfterWake {
+            presentationCoordinator.hide()
+            hostingView.rootView = rootView(for: .hidden)
+        }
+        notifyVisibility(false)
+    }
+
+    func resumeFromPower() {
+        guard powerPaused else { return }
+        powerPaused = false
+        let restore = restoreExpandedAfterWake
+        restoreExpandedAfterWake = false
+        guard restore, let screen = NSScreen.screens.first(where: { displayID(of: $0) == displayID(of: currentScreen) })
+                ?? NSScreen.main ?? NSScreen.screens.first else {
+            if restore {
+                presentationCoordinator.hide()
+                hostingView.rootView = rootView(for: .hidden)
+            }
+            return
+        }
+        currentScreen = screen
+        panel.alphaValue = 1
+        panel.setFrame(frame(for: .expanded, on: screen), display: true)
+        // Restore existing content without making the utility the key window.
+        panel.orderFrontRegardless()
+        notifyVisibility(true)
     }
 
     private func notifyVisibility(_ visible: Bool) {
@@ -201,7 +257,7 @@ final class ShelfWindowController: NSObject {
     /// 全局热键呼出的切换语义:拖放会话(drop 态)忽略;面板可见即收起;
     /// 否则在鼠标所在屏展开并进入键盘流。
     func toggleSummon() {
-        guard presentation != .dropTarget else { return }
+        guard !powerPaused, presentation != .dropTarget else { return }
         if panel.isVisible {
             hide()
         } else {
@@ -265,7 +321,7 @@ final class ShelfWindowController: NSObject {
     func scheduleHide(delay: TimeInterval = 0.5) {
         cancelHide()
         // 常驻展开（图钉）模式：所有自动隐藏路径在汇聚点失效；显式隐藏(Esc/取消图钉)走 hide() 直达路径。
-        guard !model.settings.shelfKeepOpen else { return }
+        guard !powerPaused, panel.isVisible, !model.settings.shelfKeepOpen else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.model.shelfHovered, self.model.editorDraft == nil else { return }
             let mouseInsidePanel = self.panel.frame.contains(NSEvent.mouseLocation)
@@ -286,6 +342,8 @@ final class ShelfWindowController: NSObject {
     }
 
     private func show(_ state: ShelfPresentationState, on screen: NSScreen) {
+        guard !powerPaused else { return }
+        presentationGeneration &+= 1
         cancelHide()
         cancelScheduledExpand()
         let wasVisible = panel.isVisible

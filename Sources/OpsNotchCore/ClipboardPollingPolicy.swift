@@ -9,11 +9,15 @@ public enum ClipboardPollingPolicy {
         }
     }
 
-    /// Keep the existing capture cadence so rapid consecutive copies are not made easier
-    /// to miss, while giving the system explicit timer tolerance to coalesce wakeups.
-    public static func schedule(panelVisible: Bool) -> Schedule {
+    /// Preserve the normal capture cadence during interaction. Only back off
+    /// when both clipboard activity and keyboard/mouse input have been idle.
+    public static let idleThresholdSeconds: Double = 60
+    public static func schedule(panelVisible: Bool, userIdle: Bool = false) -> Schedule {
         if panelVisible {
             return Schedule(intervalMilliseconds: 100, toleranceMilliseconds: 20)
+        }
+        if userIdle {
+            return Schedule(intervalMilliseconds: 800, toleranceMilliseconds: 200)
         }
         return Schedule(intervalMilliseconds: 400, toleranceMilliseconds: 100)
     }
